@@ -1,0 +1,1425 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ShemskyImageFlow动态画布</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #1a1a1a;
+      height: 100vh;
+      display: flex;
+      overflow: hidden;
+    }
+    .canvas-container {
+      flex: 1;
+      position: relative;
+      background: #2b2b2b;
+      background-image: radial-gradient(circle, #3a3a3a 1px, transparent 1px);
+      background-size: 30px 30px;
+      overflow: hidden;
+    }
+    .canvas-container.dragging { cursor: grabbing; }
+
+    .selection-box {
+      position: absolute;
+      border: 1px dashed #4f6ef7;
+      background: rgba(79, 110, 247, 0.1);
+      pointer-events: none;
+      z-index: 50;
+      display: none;
+    }
+
+    .nodes-layer {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+      transform-origin: 0 0;
+      z-index: 10;
+    }
+    .nodes-layer > * { pointer-events: auto; }
+
+    .connections-svg {
+      position: absolute;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      pointer-events: none;
+      z-index: 5;
+    }
+    .connections-svg path {
+      fill: none;
+      stroke: #6c8cff;
+      stroke-width: 3;
+      pointer-events: stroke;
+      cursor: pointer;
+    }
+    .connections-svg path.temp-line {
+      stroke: #aaa;
+      stroke-dasharray: 5 5;
+      pointer-events: none;
+      cursor: default;
+    }
+
+    .conn-menu {
+      position: absolute;
+      background: #2b2b2b;
+      border: 1px solid #555;
+      border-radius: 6px;
+      padding: 4px 0;
+      min-width: 120px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      display: none;
+      z-index: 200;
+    }
+    .conn-menu-item {
+      padding: 8px 14px;
+      color: #ddd;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: background 0.15s;
+    }
+    .conn-menu-item:hover { background: #4f6ef7; }
+
+    .top-buttons {
+      position: absolute;
+      top: 20px; left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 100;
+    }
+    .icon-btn {
+      width: 40px; height: 40px;
+      border-radius: 8px;
+      background: #4f6ef7;
+      color: white;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer;
+      font-size: 18px;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+      transition: background 0.2s;
+      user-select: none;
+      border: none;
+    }
+    .icon-btn:hover { background: #3d5ce5; }
+    .icon-btn:disabled {
+      background: #555;
+      color: #999;
+      cursor: not-allowed;
+    }
+
+    .group-menu {
+      position: absolute;
+      background: #2b2b2b;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 6px 0;
+      min-width: 160px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      display: none;
+      z-index: 200;
+    }
+    .group-menu.show { display: block; }
+    .group-menu-item {
+      padding: 10px 16px;
+      color: #ddd;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: background 0.15s;
+      display: flex; justify-content: space-between;
+      align-items: center;
+    }
+    .group-menu-item:hover { background: #4f6ef7; }
+    .group-menu-item .del-group {
+      color: #ff6b6b;
+      margin-left: 10px;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+
+    .add-menu {
+      position: absolute;
+      background: #2b2b2b;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 6px 0;
+      min-width: 180px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      display: none;
+      z-index: 200;
+    }
+    .add-menu.show { display: block; }
+    .add-menu-item {
+      padding: 10px 16px;
+      color: #ddd;
+      cursor: pointer;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 0.9rem;
+      transition: background 0.15s;
+    }
+    .add-menu-item:hover { background: #4f6ef7; }
+
+    .context-menu {
+      position: absolute;
+      background: #2b2b2b;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 6px 0;
+      min-width: 160px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      display: none;
+      z-index: 300;
+    }
+    .context-menu.show { display: block; }
+    .context-menu-item {
+      padding: 10px 16px;
+      color: #ddd;
+      cursor: pointer;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 0.9rem;
+      transition: background 0.15s;
+      position: relative;
+    }
+    .context-menu-item:hover { background: #4f6ef7; }
+    .submenu {
+      position: absolute;
+      left: 100%;
+      top: 0;
+      background: #2b2b2b;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 6px 0;
+      min-width: 180px;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.6);
+      display: none;
+      z-index: 400;
+    }
+    .context-menu-item:hover .submenu { display: block; }
+    .submenu-item {
+      padding: 10px 16px;
+      color: #ddd;
+      cursor: pointer;
+      display: flex; align-items: center; gap: 8px;
+      font-size: 0.9rem;
+      transition: background 0.15s;
+    }
+    .submenu-item:hover { background: #4f6ef7; }
+
+    .node {
+      position: absolute;
+      min-width: 240px;
+      background: #353535;
+      border-radius: 10px;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.5);
+      border: 1px solid #555;
+      font-size: 0.85rem; color: #ddd;
+      user-select: none;
+      transition: box-shadow 0.15s;
+    }
+    .node.selected {
+      box-shadow: 0 0 0 2px #ffffff, 0 6px 16px rgba(0,0,0,0.5);
+    }
+    .node-header {
+      padding: 10px 14px;
+      border-radius: 10px 10px 0 0;
+      font-weight: 600;
+      display: flex; align-items: center; gap: 8px;
+      border-bottom: 1px solid #555;
+      cursor: move;
+    }
+    .node-close {
+      margin-left: auto;
+      font-size: 16px;
+      cursor: pointer;
+      color: #aaa;
+      padding: 0 4px;
+      transition: color 0.2s;
+    }
+    .node-close:hover { color: #ff4d4f; }
+    .node-body {
+      padding: 14px;
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .node input, .node textarea, .node select {
+      width: 100%; padding: 8px 10px;
+      background: #2a2a2a; border: 1px solid #555; border-radius: 6px;
+      color: #eee; font-size: 0.8rem; outline: none; font-family: inherit;
+    }
+    .node input:focus, .node textarea:focus, .node select:focus {
+      border-color: #6c8cff;
+    }
+    .node textarea { resize: vertical; min-height: 60px; }
+    .btn {
+      background: #4f6ef7; color: white; border: none; padding: 10px; border-radius: 8px;
+      font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      gap: 6px; font-size: 0.85rem; transition: background 0.2s;
+    }
+    .btn:hover { background: #3d5ce5; }
+    .btn:disabled { background: #555; cursor: not-allowed; }
+
+    .connector {
+      width: 16px; height: 16px;
+      background: #6c8cff; border-radius: 50%;
+      border: 2px solid #2b2b2b;
+      position: absolute; z-index: 20;
+      cursor: crosshair; pointer-events: all;
+    }
+    .connector.output { background: #6c8cff; }
+    .connector.input { background: #ffaa00; }
+    .connector:hover { transform: scale(1.2); }
+
+    .load-preview {
+      width: 100%; height: 120px;
+      background: #2a2a2a; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; cursor: pointer; border: 1px solid #555;
+    }
+    .load-preview img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .load-preview .no-image { color: #777; font-size: 0.8rem; }
+
+    .ref-previews {
+      display: flex; flex-wrap: wrap; gap: 6px;
+      padding: 6px; background: #2a2a2a; border-radius: 6px; min-height: 40px;
+    }
+    .ref-thumb {
+      width: 50px; height: 50px; border-radius: 4px;
+      overflow: hidden; border: 1px solid #555; position: relative;
+    }
+    .ref-thumb img { width: 100%; height: 100%; object-fit: cover; }
+
+    .preview-node-image {
+      width: 100%; height: 200px;
+      background: #2a2a2a; border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; border: 1px solid #555; cursor: pointer;
+    }
+    .preview-node-image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+    .preview-node-image .empty-text { color: #777; font-size: 0.8rem; }
+
+    .quality-wrapper, .resolution-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .taskbar {
+      width: 300px;
+      background: #252525;
+      border-left: 1px solid #444;
+      display: flex; flex-direction: column; overflow-y: auto;
+    }
+    .taskbar-header {
+      padding: 18px 16px; border-bottom: 1px solid #444;
+      font-weight: 600; color: #ddd; display: flex; align-items: center; gap: 8px;
+    }
+    .task-list {
+      flex: 1; padding: 12px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .task-item {
+      background: #2e2e2e; border-radius: 8px; overflow: hidden; border: 1px solid #444;
+    }
+    .task-item img { width: 100%; display: block; cursor: pointer; }
+    .task-item .task-actions {
+      display: flex; justify-content: flex-end; padding: 6px; gap: 6px;
+    }
+    .task-actions button {
+      background: #444; border: none; color: white; padding: 4px 8px;
+      border-radius: 4px; font-size: 0.7rem; cursor: pointer;
+    }
+    .task-actions button:hover { background: #666; }
+    .empty-task { text-align: center; color: #777; padding: 40px 20px; font-size: 0.9rem; }
+    .loading-spinner {
+      width: 20px; height: 20px;
+      border: 3px solid #555; border-top-color: #6c8cff;
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .preview-modal {
+      display: none;
+      position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.9);
+      z-index: 1000;
+      align-items: center; justify-content: center; flex-direction: column;
+    }
+    .preview-modal.show { display: flex; }
+    .preview-modal img { max-width: 90vw; max-height: 85vh; border-radius: 8px; }
+    .preview-close {
+      position: absolute; top: 20px; right: 30px;
+      color: white; font-size: 28px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="canvas-container" id="canvasContainer">
+    <svg class="connections-svg" id="connectionsSvg"></svg>
+    <div class="nodes-layer" id="nodesLayer"></div>
+    <div class="selection-box" id="selectionBox"></div>
+
+    <div class="top-buttons">
+      <button class="icon-btn" id="addNodeBtn" title="添加节点">+</button>
+      <button class="icon-btn" id="groupListBtn" title="节点模组">📦</button>
+      <button class="icon-btn" id="addGroupBtn" title="添加模组（需多选节点）" disabled>💾</button>
+      <div class="group-menu" id="groupListMenu"></div>
+      <div class="add-menu" id="fixedAddMenu">
+        <div class="add-menu-item" data-type="load">🖼️ 加载图像</div>
+        <div class="add-menu-item" data-type="generate">✨ 生成图像</div>
+        <div class="add-menu-item" data-type="preview">🖼️ 图像预览</div>
+      </div>
+    </div>
+
+    <div class="context-menu" id="contextMenu">
+      <div class="context-menu-item">
+        ➕ 添加节点
+        <div class="submenu" id="ctxAddSubmenu">
+          <div class="submenu-item" data-type="load">🖼️ 加载图像</div>
+          <div class="submenu-item" data-type="generate">✨ 生成图像</div>
+          <div class="submenu-item" data-type="preview">🖼️ 图像预览</div>
+        </div>
+      </div>
+      <div class="context-menu-item">
+        📦 节点模组
+        <div class="submenu" id="ctxGroupSubmenu"></div>
+      </div>
+    </div>
+
+    <div class="conn-menu" id="connMenu">
+      <div class="conn-menu-item" id="deleteConnItem">🗑️ 删除连线</div>
+    </div>
+  </div>
+
+  <div class="taskbar" id="taskbar">
+    <div class="taskbar-header">🖼️ 生成任务</div>
+    <div class="task-list" id="taskList">
+      <div class="empty-task">🖼️ 生成后的图像将出现在这里</div>
+    </div>
+  </div>
+
+  <div class="preview-modal" id="previewModal">
+    <span class="preview-close" id="previewClose">&times;</span>
+    <img id="previewImage" src="" alt="预览">
+  </div>
+
+  <script>
+    (function() {
+      // ---------- DOM ----------
+      const canvasContainer = document.getElementById('canvasContainer');
+      const nodesLayer = document.getElementById('nodesLayer');
+      const svg = document.getElementById('connectionsSvg');
+      const selectionBox = document.getElementById('selectionBox');
+      const addNodeBtn = document.getElementById('addNodeBtn');
+      const fixedAddMenu = document.getElementById('fixedAddMenu');
+      const connMenu = document.getElementById('connMenu');
+      const deleteConnItem = document.getElementById('deleteConnItem');
+      const previewModal = document.getElementById('previewModal');
+      const previewImage = document.getElementById('previewImage');
+      const previewClose = document.getElementById('previewClose');
+      const taskList = document.getElementById('taskList');
+      const groupListBtn = document.getElementById('groupListBtn');
+      const addGroupBtn = document.getElementById('addGroupBtn');
+      const groupListMenu = document.getElementById('groupListMenu');
+      const contextMenu = document.getElementById('contextMenu');
+      const ctxAddSubmenu = document.getElementById('ctxAddSubmenu');
+      const ctxGroupSubmenu = document.getElementById('ctxGroupSubmenu');
+
+      // 画布状态
+      let panX = 0, panY = 0, zoom = 1;
+      let isPanning = false;
+      let panStart = { x: 0, y: 0, panX: 0, panY: 0 };
+      let isSelecting = false;
+      let selectStart = { x: 0, y: 0 };
+
+      const nodeDataMap = new Map();
+      let connections = [];
+      let nodeIdCounter = 1;
+      let selectedNodeIds = new Set();
+      let currentConn = null;
+      let clipboard = { nodes: [], connections: [] };
+      let lastMouseX = 0, lastMouseY = 0;
+
+      const MAX_UNDO = 15;
+      const undoStack = [];
+      let ignoreHistory = false;
+
+      // 模组存储
+      const nodeGroups = [];
+      const STORAGE_KEY = 'shemsky_groups';
+
+      function loadGroupsFromStorage() {
+        try {
+          const saved = localStorage.getItem(STORAGE_KEY);
+          if (saved) {
+            const parsed = JSON.parse(saved);
+            if (Array.isArray(parsed)) nodeGroups.push(...parsed);
+          }
+        } catch(e) {}
+      }
+      function saveGroupsToStorage() {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nodeGroups));
+      }
+
+      function collectSelectedNodesData() {
+        if (selectedNodeIds.size === 0) return null;
+        const nodes = [];
+        const conns = [];
+        for (const id of selectedNodeIds) {
+          const node = document.querySelector(`[data-node-id="${id}"]`);
+          if (!node) continue;
+          const left = parseFloat(node.style.left) || 0;
+          const top = parseFloat(node.style.top) || 0;
+          const item = { id, left, top };
+          if (node.classList.contains('load-node')) {
+            item.type = 'load';
+            item.imageData = nodeDataMap.get(id) || null;
+          } else if (node.classList.contains('generate-node')) {
+            item.type = 'generate';
+            item.model = node.querySelector('.model-select')?.value || 'gpt-image-2';
+            item.prompt = node.querySelector('.prompt-input')?.value || '';
+            item.aspect = node.querySelector('.aspect-select')?.value || '1024x1024';
+            item.quality = node.querySelector('.quality-select')?.value || 'auto';
+            item.imageSize = node.querySelector('.resolution-select')?.value || '1k';
+            item.apikey = node.querySelector('.apikey-input')?.value || '';
+            item.apiurl = node.querySelector('.apiurl-input')?.value || '';
+          } else if (node.classList.contains('preview-node')) {
+            item.type = 'preview';
+            const img = node.querySelector('.preview-node-image img');
+            item.previewUrl = img ? img.src : null;
+          }
+          nodes.push(item);
+        }
+        for (const conn of connections) {
+          if (selectedNodeIds.has(conn.from) && selectedNodeIds.has(conn.to)) {
+            conns.push({ from: conn.from, to: conn.to });
+          }
+        }
+        return { nodes, connections: conns };
+      }
+
+      function showInputDialog(title, callback) {
+        const overlay = document.createElement('div');
+        overlay.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.7);z-index:10000;display:flex;align-items:center;justify-content:center;';
+        const box = document.createElement('div');
+        box.style.cssText = 'background:#2b2b2b;border:1px solid #555;border-radius:8px;padding:20px;min-width:300px;box-shadow:0 10px 30px rgba(0,0,0,0.5);';
+        box.innerHTML = `
+          <h3 style="color:#ddd;margin-bottom:15px;">${title}</h3>
+          <input type="text" id="modalInput" style="width:100%;padding:8px;background:#1a1a1a;border:1px solid #555;border-radius:6px;color:#eee;margin-bottom:15px;" autofocus>
+          <div style="display:flex;gap:10px;justify-content:flex-end;">
+            <button id="modalCancel" style="background:#555;color:white;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;">取消</button>
+            <button id="modalOk" style="background:#4f6ef7;color:white;border:none;padding:8px 16px;border-radius:6px;cursor:pointer;">确定</button>
+          </div>
+        `;
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+
+        const input = box.querySelector('#modalInput');
+        input.focus();
+        const cleanup = () => { document.body.removeChild(overlay); };
+
+        box.querySelector('#modalOk').addEventListener('click', () => {
+          const value = input.value.trim();
+          cleanup();
+          callback(value);
+        });
+        box.querySelector('#modalCancel').addEventListener('click', () => {
+          cleanup();
+          callback(null);
+        });
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') box.querySelector('#modalOk').click();
+        });
+      }
+
+      function handleAddGroup() {
+        if (selectedNodeIds.size === 0) {
+          alert('请先选中多个节点！');
+          return;
+        }
+        try {
+          const name = prompt('请输入模组名称：');
+          if (name === null) return;
+          if (!name || !name.trim()) {
+            alert('名称不能为空');
+            return;
+          }
+          proceedWithName(name.trim());
+        } catch (e) {
+          showInputDialog('请输入模组名称', (name) => {
+            if (!name) return;
+            proceedWithName(name);
+          });
+        }
+      }
+
+      function proceedWithName(name) {
+        const data = collectSelectedNodesData();
+        if (!data || data.nodes.length === 0) return;
+        if (nodeGroups.some(g => g.name === name)) {
+          alert('该名称已存在，请更换');
+          return;
+        }
+        nodeGroups.push({ name: name, nodes: data.nodes, connections: data.connections });
+        saveGroupsToStorage();
+        renderGroupList();
+        closeAllMenus();
+      }
+
+      function renderGroupList() {
+        groupListMenu.innerHTML = '';
+        if (nodeGroups.length === 0) {
+          groupListMenu.innerHTML = '<div class="group-menu-item" style="color:#777;">暂无模组</div>';
+          return;
+        }
+        nodeGroups.forEach((group, index) => {
+          const item = document.createElement('div');
+          item.className = 'group-menu-item';
+          item.innerHTML = `<span>${group.name}</span><span class="del-group" data-index="${index}">🗑</span>`;
+          item.addEventListener('click', (e) => {
+            if (e.target.classList.contains('del-group')) {
+              e.stopPropagation();
+              if (confirm(`确认删除模组 "${group.name}" 吗？`)) {
+                nodeGroups.splice(index, 1);
+                saveGroupsToStorage();
+                renderGroupList();
+              }
+            } else {
+              clipboard = { nodes: group.nodes, connections: group.connections };
+              pasteNodes();
+              groupListMenu.classList.remove('show');
+            }
+          });
+          groupListMenu.appendChild(item);
+        });
+      }
+
+      function renderGroupListToSubmenu() {
+        ctxGroupSubmenu.innerHTML = '';
+        if (nodeGroups.length === 0) {
+          ctxGroupSubmenu.innerHTML = '<div class="submenu-item" style="color:#777;">暂无模组</div>';
+          return;
+        }
+        nodeGroups.forEach((group, index) => {
+          const div = document.createElement('div');
+          div.className = 'submenu-item';
+          div.innerHTML = `<span>${group.name}</span><span class="del-group" style="margin-left:8px;color:#ff6b6b;" data-index="${index}">🗑</span>`;
+          div.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (e.target.classList.contains('del-group')) {
+              if (confirm(`确认删除模组 "${group.name}" 吗？`)) {
+                nodeGroups.splice(index, 1);
+                saveGroupsToStorage();
+                renderGroupListToSubmenu();
+              }
+            } else {
+              clipboard = { nodes: group.nodes, connections: group.connections };
+              pasteNodes();
+              closeAllMenus();
+              contextMenu.classList.remove('show');
+            }
+          });
+          ctxGroupSubmenu.appendChild(div);
+        });
+      }
+
+      function updateGroupButtonState() {
+        addGroupBtn.disabled = (selectedNodeIds.size === 0);
+      }
+
+      // ---------- 撤销系统 ----------
+      function pushUndo(action) { if (ignoreHistory) return; if (undoStack.length >= MAX_UNDO) undoStack.shift(); undoStack.push(action); }
+
+      function undo() {
+        if (undoStack.length === 0) return;
+        const action = undoStack.pop();
+        ignoreHistory = true;
+        try {
+          if (action.type === 'move') {
+            const { oldPositions } = action;
+            for (const [id, pos] of Object.entries(oldPositions)) {
+              const node = document.querySelector(`[data-node-id="${id}"]`);
+              if (node) { node.style.left = pos.left + 'px'; node.style.top = pos.top + 'px'; }
+            }
+            drawConnections(); updateAllGenerateRefPreviews();
+          } else if (action.type === 'delete') {
+            const { savedNodes, savedConnections, savedData } = action;
+            for (const [id, el] of Object.entries(savedNodes)) nodesLayer.appendChild(el);
+            for (const [id, data] of Object.entries(savedData)) nodeDataMap.set(id, data);
+            connections.push(...savedConnections);
+            drawConnections(); updateAllGenerateRefPreviews();
+          } else if (action.type === 'paste') {
+            const { pastedNodeIds, addedConnections } = action;
+            for (const id of pastedNodeIds) {
+              const node = document.querySelector(`[data-node-id="${id}"]`);
+              if (node && node.parentNode) node.parentNode.removeChild(node);
+              nodeDataMap.delete(id);
+            }
+            connections = connections.filter(c => !addedConnections.some(ac => ac.from === c.from && ac.to === c.to));
+            deselectAll(); drawConnections(); updateAllGenerateRefPreviews();
+          } else if (action.type === 'autoCreate') {
+            const { createdNodeId, createdConnection } = action;
+            const node = document.querySelector(`[data-node-id="${createdNodeId}"]`);
+            if (node && node.parentNode) node.parentNode.removeChild(node);
+            nodeDataMap.delete(createdNodeId);
+            connections = connections.filter(c => !(c.from === createdConnection.from && c.to === createdConnection.to));
+            deselectAll(); drawConnections(); updateAllGenerateRefPreviews();
+          } else if (action.type === 'add') {
+            const { nodeId } = action;
+            const node = document.querySelector(`[data-node-id="${nodeId}"]`);
+            if (node && node.parentNode) node.parentNode.removeChild(node);
+            nodeDataMap.delete(nodeId);
+            connections = connections.filter(c => c.from !== nodeId && c.to !== nodeId);
+            deselectAll();
+            drawConnections();
+            updateAllGenerateRefPreviews();
+          }
+        } finally { ignoreHistory = false; }
+      }
+
+      function selectNode(nodeId, addToSelection = false) {
+        if (!addToSelection) deselectAll();
+        selectedNodeIds.add(nodeId);
+        const node = document.querySelector(`[data-node-id="${nodeId}"]`);
+        if (node) node.classList.add('selected');
+      }
+
+      function deselectNode(nodeId) {
+        selectedNodeIds.delete(nodeId);
+        const node = document.querySelector(`[data-node-id="${nodeId}"]`);
+        if (node) node.classList.remove('selected');
+      }
+
+      function deselectAll() {
+        for (const id of selectedNodeIds) {
+          const node = document.querySelector(`[data-node-id="${id}"]`);
+          if (node) node.classList.remove('selected');
+        }
+        selectedNodeIds.clear();
+      }
+
+      function toggleNodeSelection(nodeId) {
+        if (selectedNodeIds.has(nodeId)) deselectNode(nodeId);
+        else { selectedNodeIds.add(nodeId); const node = document.querySelector(`[data-node-id="${nodeId}"]`); if (node) node.classList.add('selected'); }
+      }
+
+      const origSelectNode = selectNode;
+      selectNode = function(nodeId, addToSelection) {
+        origSelectNode(nodeId, addToSelection);
+        updateGroupButtonState();
+      };
+      const origDeselectNode = deselectNode;
+      deselectNode = function(nodeId) {
+        origDeselectNode(nodeId);
+        updateGroupButtonState();
+      };
+      const origDeselectAll = deselectAll;
+      deselectAll = function() {
+        origDeselectAll();
+        updateGroupButtonState();
+      };
+      const origToggleNodeSelection = toggleNodeSelection;
+      toggleNodeSelection = function(nodeId) {
+        origToggleNodeSelection(nodeId);
+        updateGroupButtonState();
+      };
+
+      function deleteNodes(nodeIds) {
+        if (nodeIds.size === 0) return;
+        const savedNodes = {}, savedData = {}, savedConnections = [];
+        for (const id of nodeIds) {
+          const node = document.querySelector(`[data-node-id="${id}"]`);
+          if (node) savedNodes[id] = node;
+          if (nodeDataMap.has(id)) savedData[id] = nodeDataMap.get(id);
+        }
+        const remainingConnections = [];
+        for (const conn of connections) {
+          if (nodeIds.has(conn.from) || nodeIds.has(conn.to)) savedConnections.push(conn);
+          else remainingConnections.push(conn);
+        }
+        for (const id of nodeIds) {
+          const node = savedNodes[id];
+          if (node && node.parentNode) node.parentNode.removeChild(node);
+          nodeDataMap.delete(id);
+        }
+        connections = remainingConnections;
+        pushUndo({ type: 'delete', savedNodes, savedConnections, savedData });
+        deselectAll(); drawConnections(); updateAllGenerateRefPreviews();
+        updateGroupButtonState();
+      }
+
+      const aspectRatios = {
+        'gpt-image-2': [
+          { value: '1024x1024', label: '1:1' },
+          { value: '2160x3840', label: '9:16' },
+          { value: '3840x2160', label: '16:9' }
+        ],
+        'gpt-image-2-vip': [
+          { value: '2048x2048', label: '1:1 2k' },
+          { value: '2880x2880', label: '1:1 4k' },
+          { value: '1152x2048', label: '9:16 2k' },
+          { value: '2160x3840', label: '9:16 4k' },
+          { value: '2048x1152', label: '16:9 2k' },
+          { value: '3840x2160', label: '16:9 4k' }
+        ],
+        'nano-banana-pro': [
+          {value:'1:1', label:'1:1'},{value:'16:9', label:'16:9'},{value:'9:16', label:'9:16'},
+          {value:'4:3', label:'4:3'},{value:'3:4', label:'3:4'},{value:'3:2', label:'3:2'},
+          {value:'2:3', label:'2:3'},{value:'5:4', label:'5:4'},{value:'4:5', label:'4:5'},{value:'21:9', label:'21:9'}
+        ]
+      };
+
+      function updateTransform() {
+        nodesLayer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+        canvasContainer.style.backgroundPosition = `${panX}px ${panY}px`;
+        canvasContainer.style.backgroundSize = `${30 * zoom}px ${30 * zoom}px`;
+      }
+      function nodeToScreen(nodeX, nodeY) { return { x: panX + nodeX * zoom, y: panY + nodeY * zoom }; }
+      function screenToLayer(sx, sy) {
+        const rect = canvasContainer.getBoundingClientRect();
+        return { x: (sx - rect.left - panX) / zoom, y: (sy - rect.top - panY) / zoom };
+      }
+
+      function getConnectorLayerPos(connector) {
+        const node = connector.closest('.node');
+        if (!node) return { x: 0, y: 0 };
+        const nodeLeft = parseFloat(node.style.left) || 0;
+        const nodeTop = parseFloat(node.style.top) || 0;
+        const connLeft = connector.offsetLeft;
+        const connTop = connector.offsetTop;
+        const connW = connector.offsetWidth;
+        const connH = connector.offsetHeight;
+        return { x: nodeLeft + connLeft + connW/2, y: nodeTop + connTop + connH/2 };
+      }
+      function getConnectorScreenPos(connector) { const layer = getConnectorLayerPos(connector); return nodeToScreen(layer.x, layer.y); }
+
+      function drawConnections() {
+        let html = '';
+        connections.forEach(conn => {
+          const fromEl = document.querySelector(`[data-connector="output"][data-node-id="${conn.from}"]`);
+          const toEl = document.querySelector(`[data-connector="input"][data-node-id="${conn.to}"]`);
+          if (!fromEl || !toEl) return;
+          const p1 = getConnectorScreenPos(fromEl);
+          const p2 = getConnectorScreenPos(toEl);
+          const midX = (p1.x + p2.x) / 2;
+          const midY = (p1.y + p2.y) / 2;
+          html += `<path d="M ${p1.x} ${p1.y} C ${midX} ${p1.y}, ${midX} ${p2.y}, ${p2.x} ${p2.y}" class="conn-path" data-from="${conn.from}" data-to="${conn.to}" />`;
+        });
+        svg.innerHTML = html;
+      }
+
+      function addConnection(fromId, toId) {
+        if (!connections.some(c => c.from === fromId && c.to === toId)) {
+          connections.push({ from: fromId, to: toId });
+          drawConnections(); updateAllGenerateRefPreviews();
+        }
+      }
+      function removeConnection(fromId, toId) {
+        connections = connections.filter(c => !(c.from === fromId && c.to === toId));
+        drawConnections(); updateAllGenerateRefPreviews();
+      }
+      function getInputDataForNode(nodeId) {
+        return connections.filter(c => c.to === nodeId).map(c => nodeDataMap.get(c.from)).filter(Boolean);
+      }
+      function updateAllGenerateRefPreviews() {
+        document.querySelectorAll('.generate-node').forEach(genNode => {
+          const genId = genNode.getAttribute('data-node-id');
+          const refContainer = genNode.querySelector('.ref-previews');
+          if (!refContainer) return;
+          const refs = getInputDataForNode(genId);
+          if (refs.length === 0) { refContainer.innerHTML = '<span style="color:#777; font-size:0.8rem;">暂无参考图</span>'; return; }
+          refContainer.innerHTML = '';
+          refs.forEach(url => {
+            const thumb = document.createElement('div');
+            thumb.className = 'ref-thumb';
+            thumb.innerHTML = `<img src="${url}" alt="ref">`;
+            thumb.addEventListener('click', () => {
+              const sourceIds = connections.filter(c => c.to === genId && nodeDataMap.get(c.from) === url).map(c => c.from);
+              if (sourceIds.length) { connections = connections.filter(c => !(sourceIds.includes(c.from) && c.to === genId)); drawConnections(); updateAllGenerateRefPreviews(); }
+            });
+            refContainer.appendChild(thumb);
+          });
+        });
+      }
+
+      function hideConnMenu() { connMenu.style.display = 'none'; currentConn = null; }
+      function showConnMenu(e, fromId, toId) {
+        closeAllMenus();
+        const rect = canvasContainer.getBoundingClientRect();
+        connMenu.style.left = (e.clientX - rect.left) + 'px';
+        connMenu.style.top = (e.clientY - rect.top) + 'px';
+        connMenu.style.display = 'block';
+        currentConn = { from: fromId, to: toId };
+        e.stopPropagation();
+      }
+
+      function getNodesInRect(rect) {
+        const result = new Set();
+        const nodes = nodesLayer.querySelectorAll('.node');
+        nodes.forEach(node => {
+          const left = parseFloat(node.style.left) || 0;
+          const top = parseFloat(node.style.top) || 0;
+          const width = node.offsetWidth;
+          const height = node.offsetHeight;
+          const nodeRect = { left, top, right: left + width, bottom: top + height };
+          if (rect.right > nodeRect.left && rect.left < nodeRect.right && rect.bottom > nodeRect.top && rect.top < nodeRect.bottom) {
+            result.add(node.getAttribute('data-node-id'));
+          }
+        });
+        return result;
+      }
+
+      function updateSelectionBox(startScreen, currentScreen) {
+        const containerRect = canvasContainer.getBoundingClientRect();
+        const x1 = Math.min(startScreen.x, currentScreen.x) - containerRect.left;
+        const y1 = Math.min(startScreen.y, currentScreen.y) - containerRect.top;
+        const x2 = Math.max(startScreen.x, currentScreen.x) - containerRect.left;
+        const y2 = Math.max(startScreen.y, currentScreen.y) - containerRect.top;
+        selectionBox.style.display = 'block';
+        selectionBox.style.left = x1 + 'px';
+        selectionBox.style.top = y1 + 'px';
+        selectionBox.style.width = (x2 - x1) + 'px';
+        selectionBox.style.height = (y2 - y1) + 'px';
+      }
+
+      function endSelection(e) {
+        if (!isSelecting) return;
+        isSelecting = false;
+        selectionBox.style.display = 'none';
+        document.removeEventListener('mousemove', onSelectMove);
+        document.removeEventListener('mouseup', onSelectUp);
+
+        const containerRect = canvasContainer.getBoundingClientRect();
+        const startX = Math.min(selectStart.x, e.clientX) - containerRect.left;
+        const startY = Math.min(selectStart.y, e.clientY) - containerRect.top;
+        const endX = Math.max(selectStart.x, e.clientX) - containerRect.left;
+        const endY = Math.max(selectStart.y, e.clientY) - containerRect.top;
+        const rect = { left: startX, top: startY, right: endX, bottom: endY };
+        const layerRect = {
+          left: (rect.left - panX) / zoom,
+          top: (rect.top - panY) / zoom,
+          right: (rect.right - panX) / zoom,
+          bottom: (rect.bottom - panY) / zoom
+        };
+        const nodesInRect = getNodesInRect(layerRect);
+        if (Math.abs(e.clientX - selectStart.x) < 3 && Math.abs(e.clientY - selectStart.y) < 3) {
+          deselectAll();
+        } else {
+          deselectAll();
+          nodesInRect.forEach(id => selectNode(id, true));
+        }
+      }
+
+      function onSelectMove(e) { if (!isSelecting) return; updateSelectionBox(selectStart, { x: e.clientX, y: e.clientY }); }
+      function onSelectUp(e) { endSelection(e); }
+
+      let isDraggingLine = false, tempLineStart = null, startConnector = null;
+      function startLine(e) {
+        e.stopPropagation(); e.preventDefault();
+        const connector = e.target.closest('.connector');
+        if (!connector || connector.dataset.connector !== 'output') return;
+        isDraggingLine = true;
+        startConnector = connector;
+        const pos = getConnectorScreenPos(connector);
+        tempLineStart = pos;
+        svg.innerHTML += `<path class="temp-line" id="tempLine" d="M ${pos.x} ${pos.y} L ${pos.x} ${pos.y}" style="stroke-width:3;" />`;
+        document.addEventListener('mousemove', onLineMove);
+        document.addEventListener('mouseup', onLineEnd);
+      }
+      function onLineMove(e) {
+        if (!isDraggingLine) return;
+        const rect = canvasContainer.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left; const mouseY = e.clientY - rect.top;
+        const tempLine = document.getElementById('tempLine');
+        if (tempLine) tempLine.setAttribute('d', `M ${tempLineStart.x} ${tempLineStart.y} L ${mouseX} ${mouseY}`);
+      }
+      function onLineEnd(e) {
+        if (!isDraggingLine) return;
+        isDraggingLine = false;
+        document.removeEventListener('mousemove', onLineMove);
+        document.removeEventListener('mouseup', onLineEnd);
+        const tempLine = document.getElementById('tempLine');
+        if (tempLine) tempLine.remove();
+
+        const target = document.elementFromPoint(e.clientX, e.clientY);
+        const targetConnector = target?.closest('.connector');
+        if (targetConnector && targetConnector.dataset.connector === 'input' && startConnector) {
+          addConnection(startConnector.dataset.nodeId, targetConnector.dataset.nodeId);
+        } else if (startConnector) {
+          const sourceNode = startConnector.closest('.node');
+          if (sourceNode) {
+            const pos = screenToLayer(e.clientX, e.clientY);
+            let newNodeId = null;
+            let fromId = startConnector.dataset.nodeId;
+            if (sourceNode.classList.contains('load-node')) newNodeId = createGenerateNode(pos.x, pos.y);
+            else if (sourceNode.classList.contains('generate-node')) newNodeId = createPreviewNode(pos.x, pos.y);
+            else if (sourceNode.classList.contains('preview-node')) newNodeId = createGenerateNode(pos.x, pos.y);
+            if (newNodeId) {
+              addConnection(fromId, newNodeId);
+              pushUndo({ type: 'autoCreate', createdNodeId: newNodeId, createdConnection: { from: fromId, to: newNodeId } });
+            }
+          }
+        }
+        startConnector = null; tempLineStart = null;
+      }
+
+      function makeDraggable(el) {
+        let startX, startY, startPositions = new Map(), movingNodeIds = new Set(), wasDragged = false;
+        el.addEventListener('mousedown', (e) => {
+          if (e.target.closest('.connector') || e.target.closest('.node-close') ||
+              e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' ||
+              e.target.tagName === 'SELECT' || e.target.tagName === 'BUTTON') return;
+          const nodeId = el.getAttribute('data-node-id');
+          const ctrlKey = e.ctrlKey || e.metaKey;
+          if (ctrlKey) { e.stopPropagation(); toggleNodeSelection(nodeId); return; }
+          e.stopPropagation();
+          startX = e.clientX; startY = e.clientY;
+          if (selectedNodeIds.has(nodeId)) movingNodeIds = new Set(selectedNodeIds);
+          else { deselectAll(); selectNode(nodeId); movingNodeIds = new Set([nodeId]); }
+          startPositions.clear();
+          for (const id of movingNodeIds) {
+            const node = document.querySelector(`[data-node-id="${id}"]`);
+            if (node) startPositions.set(id, { left: parseFloat(node.style.left)||0, top: parseFloat(node.style.top)||0 });
+          }
+          el.style.zIndex = 100;
+          wasDragged = false;
+          document.addEventListener('mousemove', onDragMove);
+          document.addEventListener('mouseup', onDragEnd);
+        });
+        function onDragMove(e) {
+          const dx = (e.clientX - startX) / zoom;
+          const dy = (e.clientY - startY) / zoom;
+          if (Math.abs(dx) > 1 || Math.abs(dy) > 1) wasDragged = true;
+          for (const id of movingNodeIds) {
+            const node = document.querySelector(`[data-node-id="${id}"]`);
+            if (node && startPositions.has(id)) {
+              const start = startPositions.get(id);
+              node.style.left = (start.left + dx) + 'px';
+              node.style.top = (start.top + dy) + 'px';
+            }
+          }
+          drawConnections();
+        }
+        function onDragEnd() {
+          el.style.zIndex = '';
+          document.removeEventListener('mousemove', onDragMove);
+          document.removeEventListener('mouseup', onDragEnd);
+          drawConnections();
+          if (wasDragged) {
+            const oldPositions = {};
+            for (const id of movingNodeIds) if (startPositions.has(id)) oldPositions[id] = startPositions.get(id);
+            pushUndo({ type: 'move', oldPositions });
+          }
+        }
+      }
+
+      function showPreview(url) { previewImage.src = url; previewModal.style.display = 'flex'; }
+      previewClose.addEventListener('click', () => previewModal.style.display = 'none');
+      previewModal.addEventListener('click', (e) => { if (e.target === previewModal) previewModal.style.display = 'none'; });
+
+      function addTaskItem(imageUrl) {
+        const empty = taskList.querySelector('.empty-task');
+        if (empty) empty.remove();
+        const item = document.createElement('div');
+        item.className = 'task-item';
+        const img = document.createElement('img');
+        img.src = imageUrl;
+        img.addEventListener('click', () => showPreview(imageUrl));
+        const actions = document.createElement('div');
+        actions.className = 'task-actions';
+        const dBtn = document.createElement('button');
+        dBtn.textContent = '下载';
+        dBtn.addEventListener('click', (e) => { e.stopPropagation(); downloadImage(imageUrl); });
+        const delBtn = document.createElement('button');
+        delBtn.textContent = '删除';
+        delBtn.addEventListener('click', (e) => { e.stopPropagation(); item.remove(); if (!taskList.querySelector('.task-item')) taskList.innerHTML = '<div class="empty-task">🖼️ 生成后的图像将出现在这里</div>'; });
+        actions.appendChild(dBtn); actions.appendChild(delBtn);
+        item.appendChild(img); item.appendChild(actions);
+        taskList.prepend(item);
+      }
+
+      async function downloadImage(url, filename = 'ai_image.png') {
+        if (window.electronAPI && window.electronAPI.saveImage) {
+          try {
+            let dataUrl = url;
+            if (!url.startsWith('data:')) {
+              const resp = await fetch(url); const blob = await resp.blob();
+              dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+            }
+            await window.electronAPI.saveImage({ dataUrl, filename });
+          } catch (err) { console.error('下载失败:', err); alert('下载失败，请重试'); }
+          return;
+        }
+
+        try {
+          let blob;
+          if (url.startsWith('data:')) {
+            const parts = url.split(','); const mime = parts[0].match(/:(.*?);/)[1] || 'image/png';
+            const byteString = atob(parts[1]); const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab); for (let i = 0; i < byteString.length; i++) ia[i] = byteString.charCodeAt(i);
+            blob = new Blob([ab], { type: mime });
+          } else { const resp = await fetch(url); blob = await resp.blob(); }
+          if (window.showSaveFilePicker) {
+            const handle = await window.showSaveFilePicker({ suggestedName: filename, types: [{ description: 'Image', accept: { 'image/png': ['.png'], 'image/jpeg': ['.jpg'] } }] });
+            const writable = await handle.createWritable(); await writable.write(blob); await writable.close();
+          } else {
+            const blobUrl = URL.createObjectURL(blob); const a = document.createElement('a');
+            a.href = blobUrl; a.download = filename; document.body.appendChild(a); a.click();
+            document.body.removeChild(a); URL.revokeObjectURL(blobUrl);
+          }
+        } catch (err) { if (err.name !== 'AbortError') alert('下载失败，请重试'); }
+      }
+
+      function findImageUrl(obj, depth = 0) {
+        if (!obj || typeof obj !== 'object' || depth > 10) return null;
+        if (obj.url) return obj.url;
+        if (obj.image_url) return obj.image_url;
+        if (obj.b64_json) return 'data:image/png;base64,' + obj.b64_json;
+        if (obj.image_base64) return 'data:image/png;base64,' + obj.image_base64;
+        if (typeof obj === 'string') { if (obj.startsWith('http') || obj.startsWith('data:image')) return obj; if (obj.length > 200 && !obj.includes(' ')) return 'data:image/png;base64,' + obj; }
+        for (const key in obj) { const val = obj[key]; const found = findImageUrl(val, depth + 1); if (found) return found; }
+        return null;
+      }
+
+      function setLoadNodeImage(nodeId, dataUrl) {
+        const node = document.querySelector(`[data-node-id="${nodeId}"]`);
+        if (!node) return;
+        const previewDiv = node.querySelector('.load-preview');
+        if (previewDiv) { previewDiv.innerHTML = `<img src="${dataUrl}" alt="预览">`; previewDiv.querySelector('img').addEventListener('click', () => showPreview(dataUrl)); }
+        nodeDataMap.set(nodeId, dataUrl);
+        updateAllGenerateRefPreviews();
+      }
+
+      canvasContainer.addEventListener('mousemove', (e) => { const rect = canvasContainer.getBoundingClientRect(); lastMouseX = e.clientX - rect.left; lastMouseY = e.clientY - rect.top; });
+
+      function copySelectedNodes() {
+        if (selectedNodeIds.size === 0) return;
+        const nodes = []; const conns = [];
+        for (const id of selectedNodeIds) {
+          const node = document.querySelector(`[data-node-id="${id}"]`);
+          if (!node) continue;
+          const left = parseFloat(node.style.left) || 0; const top = parseFloat(node.style.top) || 0;
+          const item = { id, left, top };
+          if (node.classList.contains('load-node')) { item.type = 'load'; item.imageData = nodeDataMap.get(id) || null; }
+          else if (node.classList.contains('generate-node')) {
+            item.type = 'generate';
+            item.model = node.querySelector('.model-select')?.value || 'gpt-image-2';
+            item.prompt = node.querySelector('.prompt-input')?.value || '';
+            item.aspect = node.querySelector('.aspect-select')?.value || '1024x1024';
+            item.quality = node.querySelector('.quality-select')?.value || 'auto';
+            item.imageSize = node.querySelector('.resolution-select')?.value || '1k';
+            item.apikey = node.querySelector('.apikey-input')?.value || '';
+            item.apiurl = node.querySelector('.apiurl-input')?.value || '';
+          } else if (node.classList.contains('preview-node')) { item.type = 'preview'; const img = node.querySelector('.preview-node-image img'); item.previewUrl = img ? img.src : null; }
+          nodes.push(item);
+        }
+        for (const conn of connections) { if (selectedNodeIds.has(conn.from) && selectedNodeIds.has(conn.to)) conns.push({ from: conn.from, to: conn.to }); }
+        clipboard = { nodes, connections: conns };
+      }
+
+      function pasteNodes() {
+        if (clipboard.nodes.length === 0) return;
+        let minLeft = Infinity, minTop = Infinity;
+        clipboard.nodes.forEach(item => { if (item.left < minLeft) minLeft = item.left; if (item.top < minTop) minTop = item.top; });
+        const basePos = screenToLayer(lastMouseX, lastMouseY);
+        const newSelectedIds = new Set(); const idMap = {}; const pastedNodeIds = new Set(); const addedConnections = [];
+
+        clipboard.nodes.forEach(item => {
+          const offsetX = item.left - minLeft; const offsetY = item.top - minTop;
+          const newLeft = basePos.x + offsetX; const newTop = basePos.y + offsetY;
+          let newNodeId;
+          if (item.type === 'load') {
+            newNodeId = createLoadImageNode(newLeft, newTop);
+            if (item.imageData) {
+              const node = document.querySelector(`[data-node-id="${newNodeId}"]`);
+              if (node) { nodeDataMap.set(newNodeId, item.imageData); const previewDiv = node.querySelector('.load-preview'); if (previewDiv) { previewDiv.innerHTML = `<img src="${item.imageData}" alt="预览">`; previewDiv.querySelector('img').addEventListener('click', () => showPreview(item.imageData)); } }
+            }
+          } else if (item.type === 'generate') {
+            newNodeId = createGenerateNode(newLeft, newTop);
+            const node = document.querySelector(`[data-node-id="${newNodeId}"]`);
+            if (node) {
+              const modelSelect = node.querySelector('.model-select'); const promptInput = node.querySelector('.prompt-input'); const aspectSelect = node.querySelector('.aspect-select'); const qualitySelect = node.querySelector('.quality-select'); const resolutionSelect = node.querySelector('.resolution-select'); const apikeyInput = node.querySelector('.apikey-input'); const apiurlInput = node.querySelector('.apiurl-input');
+              if (modelSelect) { modelSelect.value = item.model; modelSelect.dispatchEvent(new Event('change')); }
+              if (promptInput) promptInput.value = item.prompt;
+              setTimeout(() => { if (aspectSelect) aspectSelect.value = item.aspect; if (qualitySelect) qualitySelect.value = item.quality; if (resolutionSelect) resolutionSelect.value = item.imageSize; }, 0);
+              if (apikeyInput) apikeyInput.value = item.apikey; if (apiurlInput) apiurlInput.value = item.apiurl;
+            }
+          } else if (item.type === 'preview') {
+            newNodeId = createPreviewNode(newLeft, newTop);
+            if (item.previewUrl) {
+              const node = document.querySelector(`[data-node-id="${newNodeId}"]`);
+              if (node) { const imgContainer = node.querySelector('.preview-node-image'); if (imgContainer) { imgContainer.innerHTML = `<img src="${item.previewUrl}" alt="预览">`; imgContainer.querySelector('img').addEventListener('click', () => showPreview(item.previewUrl)); nodeDataMap.set(newNodeId, item.previewUrl); } }
+            }
+          }
+          idMap[item.id] = newNodeId; newSelectedIds.add(newNodeId); pastedNodeIds.add(newNodeId);
+        });
+
+        clipboard.connections.forEach(conn => {
+          const newFrom = idMap[conn.from]; const newTo = idMap[conn.to];
+          if (newFrom && newTo && !connections.some(c => c.from === newFrom && c.to === newTo)) { connections.push({ from: newFrom, to: newTo }); addedConnections.push({ from: newFrom, to: newTo }); }
+        });
+        pushUndo({ type: 'paste', pastedNodeIds: Array.from(pastedNodeIds), addedConnections });
+        deselectAll(); for (const id of newSelectedIds) selectNode(id, true);
+        drawConnections(); updateAllGenerateRefPreviews();
+      }
+
+      // 添加节点并支持撤销的辅助函数
+      function addNodeWithUndo(type, posX, posY) {
+        let nodeId;
+        if (type === 'load') nodeId = createLoadImageNode(posX, posY);
+        else if (type === 'generate') nodeId = createGenerateNode(posX, posY);
+        else if (type === 'preview') nodeId = createPreviewNode(posX, posY);
+        if (nodeId) {
+          pushUndo({ type: 'add', nodeId });
+        }
+        return nodeId;
+      }
+
+      // 节点工厂
+      function createLoadImageNode(posX, posY) {
+        const nodeId = 'load-' + nodeIdCounter++;
+        const node = document.createElement('div'); node.className = 'node load-node'; node.setAttribute('data-node-id', nodeId);
+        node.style.left = posX + 'px'; node.style.top = posY + 'px'; node.style.width = '240px';
+        node.innerHTML = `<div class="node-header" style="background:#5a4a7a;">🖼️ 加载图像 <span class="node-close">&times;</span></div>
+          <div class="node-body"><div class="load-preview" id="preview-${nodeId}"><span class="no-image">未上传图片</span></div>
+            <button class="btn upload-btn" style="width:100%;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg> 上传图片</button></div>
+          <div class="connector output" data-connector="output" data-node-id="${nodeId}" style="top:50%; right:-8px; transform:translateY(-50%);"></div>`;
+        nodesLayer.appendChild(node);
+        node.querySelector('.node-close').addEventListener('mousedown', (e) => { e.stopPropagation(); if (confirm('确认删除该节点吗？')) deleteNodes(new Set([nodeId])); });
+        const uploadBtn = node.querySelector('.upload-btn'); const previewDiv = node.querySelector('.load-preview');
+        const fileInput = document.createElement('input'); fileInput.type = 'file'; fileInput.accept = 'image/*'; fileInput.style.display = 'none'; node.appendChild(fileInput);
+        uploadBtn.addEventListener('click', () => fileInput.click());
+        fileInput.addEventListener('change', async (e) => { if (e.target.files.length > 0) { const file = e.target.files[0]; const dataUrl = await new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); }); setLoadNodeImage(nodeId, dataUrl); fileInput.value = ''; } });
+        previewDiv.addEventListener('click', (e) => { const img = previewDiv.querySelector('img'); if (img) showPreview(img.src); });
+        makeDraggable(node);
+        node.querySelector('.connector.output').addEventListener('mousedown', startLine);
+        return nodeId;
+      }
+
+      function createGenerateNode(posX, posY) {
+        const nodeId = 'gen-' + nodeIdCounter++;
+        const node = document.createElement('div'); node.className = 'node generate-node'; node.setAttribute('data-node-id', nodeId);
+        node.style.left = posX + 'px'; node.style.top = posY + 'px'; node.style.width = '300px';
+        node.innerHTML = `<div class="node-header" style="background:#4a5a7a;">✨ 生成图像 <span class="node-close">&times;</span></div>
+          <div class="node-body">
+            <label>模型</label><select class="model-select"><option value="gpt-image-2" selected>gpt-image-2（标准）</option><option value="gpt-image-2-vip">gpt-image-2-vip（高清）</option><option value="nano-banana-pro">nano-banana-pro</option></select>
+            <label>提示词</label><textarea class="prompt-input"></textarea>
+            <label>宽高比</label><select class="aspect-select"></select>
+            <div class="quality-wrapper"><label>画质</label><select class="quality-select"><option value="auto">自动</option><option value="low">低</option><option value="medium">中</option><option value="high" selected>高</option></select></div>
+            <div class="resolution-wrapper" style="display:none;"><label>分辨率</label><select class="resolution-select"><option value="1k">1k</option><option value="2k">2k</option><option value="4k" selected>4k</option></select></div>
+            <label>API 密钥</label><input type="password" class="apikey-input" placeholder="sk-..." autocomplete="off">
+            <label>端点</label><input type="text" class="apiurl-input" value="https://grsai.dakka.com.cn/v1/api/generate">
+            <div class="ref-previews"><span style="color:#777; font-size:0.8rem;">暂无参考图</span></div>
+            <button class="btn generate-btn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5,3 19,12 5,21 5,3"/></svg> 生成</button>
+          </div>
+          <div class="connector input" data-connector="input" data-node-id="${nodeId}" style="top:50%; left:-8px; transform:translateY(-50%);"></div>
+          <div class="connector output" data-connector="output" data-node-id="${nodeId}" style="top:50%; right:-8px; transform:translateY(-50%);"></div>`;
+        nodesLayer.appendChild(node);
+        node.querySelector('.node-close').addEventListener('mousedown', (e) => { e.stopPropagation(); if (confirm('确认删除该节点吗？')) deleteNodes(new Set([nodeId])); });
+        const modelSelect = node.querySelector('.model-select'); const aspectSelect = node.querySelector('.aspect-select');
+        const qualityWrapper = node.querySelector('.quality-wrapper'); const resolutionWrapper = node.querySelector('.resolution-wrapper'); const resolutionSelect = node.querySelector('.resolution-select');
+        function updateAspectAndOptions() {
+          const model = modelSelect.value; const options = aspectRatios[model] || aspectRatios['gpt-image-2'];
+          aspectSelect.innerHTML = '';
+          options.forEach(opt => { const el = document.createElement('option'); el.value = opt.value; el.textContent = opt.label; aspectSelect.appendChild(el); });
+          aspectSelect.value = options[0].value;
+          if (model === 'nano-banana-pro') { qualityWrapper.style.display = 'none'; resolutionWrapper.style.display = 'flex'; } else { qualityWrapper.style.display = 'flex'; resolutionWrapper.style.display = 'none'; }
+        }
+        modelSelect.addEventListener('change', updateAspectAndOptions);
+        updateAspectAndOptions();
+        const genBtn = node.querySelector('.generate-btn');
+        genBtn.addEventListener('click', async () => {
+          const apiKey = node.querySelector('.apikey-input').value.trim(); const apiUrl = node.querySelector('.apiurl-input').value.trim(); const prompt = node.querySelector('.prompt-input').value.trim();
+          if (!apiKey || !apiUrl || !prompt) return alert('请填写所有生成参数');
+          const refs = getInputDataForNode(nodeId); const model = modelSelect.value;
+          const payload = { model, prompt, images: refs, aspectRatio: aspectSelect.value, replyType: "json" };
+          if (model === 'nano-banana-pro') payload.imageSize = resolutionSelect.value; else payload.quality = node.querySelector('.quality-select').value;
+          genBtn.disabled = true; genBtn.innerHTML = '<div class="loading-spinner"></div> 生成中...';
+          try {
+            const resp = await fetch(apiUrl, { method:'POST', headers:{ 'Authorization':`Bearer ${apiKey}`, 'Content-Type':'application/json' }, body:JSON.stringify(payload) });
+            if (!resp.ok) throw new Error(`请求失败 (${resp.status})`);
+            const data = await resp.json(); const imageUrl = findImageUrl(data);
+            if (imageUrl) {
+              addTaskItem(imageUrl);
+              connections.filter(c => c.from === nodeId).forEach(conn => {
+                const targetNode = document.querySelector(`[data-node-id="${conn.to}"]`);
+                if (targetNode && targetNode.classList.contains('preview-node')) {
+                  const previewImgContainer = targetNode.querySelector('.preview-node-image');
+                  if (previewImgContainer) { previewImgContainer.innerHTML = `<img src="${imageUrl}" alt="生成结果">`; previewImgContainer.querySelector('img').addEventListener('click', () => showPreview(imageUrl)); nodeDataMap.set(conn.to, imageUrl); }
+                }
+              });
+              updateAllGenerateRefPreviews();
+            } else alert('响应中未找到图像数据');
+          } catch (err) { console.error(err); alert('生成失败: ' + err.message); }
+          finally { genBtn.disabled = false; genBtn.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5,3 19,12 5,21 5,3"/></svg> 生成`; }
+        });
+        const apikeyInput = node.querySelector('.apikey-input'); const savedKey = localStorage.getItem('gr_api_key');
+        if (savedKey) apikeyInput.value = savedKey;
+        apikeyInput.addEventListener('change', () => localStorage.setItem('gr_api_key', apikeyInput.value.trim()));
+        makeDraggable(node);
+        node.querySelector('.connector.output').addEventListener('mousedown', startLine);
+        node.querySelector('.connector.input').addEventListener('mousedown', (e) => e.stopPropagation());
+        return nodeId;
+      }
+
+      function createPreviewNode(posX, posY) {
+        const nodeId = 'preview-' + nodeIdCounter++;
+        const node = document.createElement('div'); node.className = 'node preview-node'; node.setAttribute('data-node-id', nodeId);
+        node.style.left = posX + 'px'; node.style.top = posY + 'px'; node.style.width = '280px';
+        node.innerHTML = `<div class="node-header" style="background:#3a5a4a;">🖼️ 图像预览 <span class="node-close">&times;</span></div>
+          <div class="node-body"><div class="preview-node-image"><span class="empty-text">等待生成图像…</span></div></div>
+          <div class="connector input" data-connector="input" data-node-id="${nodeId}" style="top:50%; left:-8px; transform:translateY(-50%);"></div>
+          <div class="connector output" data-connector="output" data-node-id="${nodeId}" style="top:50%; right:-8px; transform:translateY(-50%);"></div>`;
+        nodesLayer.appendChild(node);
+        node.querySelector('.node-close').addEventListener('mousedown', (e) => { e.stopPropagation(); if (confirm('确认删除该节点吗？')) deleteNodes(new Set([nodeId])); });
+        makeDraggable(node);
+        node.querySelector('.connector.output').addEventListener('mousedown', startLine);
+        node.querySelector('.connector.input').addEventListener('mousedown', (e) => e.stopPropagation());
+        node.querySelector('.preview-node-image').addEventListener('click', () => { const img = node.querySelector('.preview-node-image img'); if (img) showPreview(img.src); });
+        return nodeId;
+      }
+
+      function positionMenuNextToButton(button, menu) {
+        const btnRect = button.getBoundingClientRect();
+        const containerRect = canvasContainer.getBoundingClientRect();
+        menu.style.left = (btnRect.right - containerRect.left + 8) + 'px';
+        menu.style.top = (btnRect.top - containerRect.top) + 'px';
+      }
+
+      // 事件绑定
+      canvasContainer.addEventListener('mousedown', (e) => {
+        if (e.button === 1) { e.preventDefault(); isPanning = true; canvasContainer.classList.add('dragging'); panStart = { x: e.clientX, y: e.clientY, panX, panY }; return; }
+        if (e.button === 0) {
+          const target = e.target;
+          if (target.classList.contains('conn-path')) { const from = target.dataset.from; const to = target.dataset.to; if (from && to) { showConnMenu(e, from, to); e.stopPropagation(); return; } }
+          if (target.closest('.node') || target.closest('.connector') || target.closest('.btn') || target.closest('input') || target.closest('textarea') || target.closest('select') || target.closest('.add-menu') || target.closest('.icon-btn') || target.closest('.group-menu') || target.closest('.context-menu')) return;
+          e.preventDefault(); isSelecting = true; selectStart = { x: e.clientX, y: e.clientY }; selectionBox.style.display = 'none';
+          document.addEventListener('mousemove', onSelectMove); document.addEventListener('mouseup', onSelectUp);
+        }
+      });
+
+      window.addEventListener('mousemove', (e) => { if (isPanning) { panX = panStart.panX + (e.clientX - panStart.x); panY = panStart.panY + (e.clientY - panStart.y); updateTransform(); drawConnections(); } });
+      window.addEventListener('mouseup', (e) => { if (e.button === 1 && isPanning) { isPanning = false; canvasContainer.classList.remove('dragging'); } });
+
+      canvasContainer.addEventListener('contextmenu', (e) => { const target = e.target; if (target.classList.contains('conn-path')) { e.preventDefault(); showConnMenu(e, target.dataset.from, target.dataset.to); } });
+      deleteConnItem.addEventListener('click', (e) => { e.stopPropagation(); if (currentConn) removeConnection(currentConn.from, currentConn.to); hideConnMenu(); });
+
+      // 双击事件改为二级菜单
+      canvasContainer.addEventListener('dblclick', (e) => {
+        if (e.target.closest('.node') || e.target.closest('.connector') ||
+            e.target.closest('.btn') || e.target.closest('input') ||
+            e.target.closest('textarea') || e.target.closest('select')) return;
+        closeAllMenus();
+        const rect = canvasContainer.getBoundingClientRect();
+        contextMenu.style.left = (e.clientX - rect.left) + 'px';
+        contextMenu.style.top = (e.clientY - rect.top) + 'px';
+        contextMenu.classList.add('show');
+        e.preventDefault();
+      });
+
+      // 二级菜单添加节点（使用 addNodeWithUndo）
+      ctxAddSubmenu.querySelectorAll('.submenu-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const type = item.dataset.type;
+          const menuLeft = parseFloat(contextMenu.style.left) || 0;
+          const menuTop = parseFloat(contextMenu.style.top) || 0;
+          const layerPos = screenToLayer(menuLeft + 10, menuTop + 10);
+          addNodeWithUndo(type, layerPos.x, layerPos.y);
+          closeAllMenus();
+          contextMenu.classList.remove('show');
+        });
+      });
+
+      const ctxGroupItem = contextMenu.querySelector('.context-menu-item:last-child');
+      ctxGroupItem.addEventListener('mouseenter', () => {
+        renderGroupListToSubmenu();
+      });
+
+      // 加号按钮菜单（使用 addNodeWithUndo）
+      addNodeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (fixedAddMenu.classList.contains('show')) {
+          fixedAddMenu.classList.remove('show');
+        } else {
+          closeAllMenus();
+          positionMenuNextToButton(addNodeBtn, fixedAddMenu);
+          fixedAddMenu.classList.add('show');
+        }
+      });
+      fixedAddMenu.querySelectorAll('.add-menu-item').forEach(item => {
+        item.addEventListener('click', (e) => {
+          e.stopPropagation(); const type = item.dataset.type;
+          const x = 60 + Math.random() * 200; const y = 80 + Math.random() * 300;
+          addNodeWithUndo(type, x, y);
+          fixedAddMenu.classList.remove('show');
+        });
+      });
+
+      // 模组按钮菜单
+      groupListBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (groupListMenu.classList.contains('show')) {
+          groupListMenu.classList.remove('show');
+        } else {
+          closeAllMenus();
+          positionMenuNextToButton(groupListBtn, groupListMenu);
+          renderGroupList();
+          groupListMenu.classList.add('show');
+        }
+      });
+      addGroupBtn.addEventListener('click', (e) => { e.stopPropagation(); handleAddGroup(); });
+
+      canvasContainer.addEventListener('wheel', (e) => {
+        e.preventDefault(); const rect = canvasContainer.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left; const mouseY = e.clientY - rect.top;
+        const layerX = (mouseX - panX) / zoom; const layerY = (mouseY - panY) / zoom;
+        const delta = e.deltaY > 0 ? 0.9 : 1.1; const newZoom = Math.min(3, Math.max(0.2, zoom * delta));
+        panX = mouseX - layerX * newZoom; panY = mouseY - layerY * newZoom;
+        zoom = newZoom; updateTransform(); drawConnections();
+      }, { passive: false });
+
+      canvasContainer.addEventListener('dragover', (e) => { e.preventDefault(); e.stopPropagation(); });
+      canvasContainer.addEventListener('drop', async (e) => {
+        e.preventDefault(); e.stopPropagation(); const files = e.dataTransfer.files;
+        if (files && files.length > 0) {
+          const pos = screenToLayer(e.clientX, e.clientY);
+          for (const file of files) { if (!file.type.startsWith('image/')) continue; const nodeId = createLoadImageNode(pos.x, pos.y); const dataUrl = await new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); }); setLoadNodeImage(nodeId, dataUrl); }
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'z') { if (undoStack.length > 0) { e.preventDefault(); undo(); } return; }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'c') { if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'SELECT') return; e.preventDefault(); copySelectedNodes(); return; }
+        if ((e.ctrlKey || e.metaKey) && e.key === 'v') { if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'SELECT') return; e.preventDefault(); pasteNodes(); return; }
+        if (e.key === 'Delete' && selectedNodeIds.size > 0) { if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'TEXTAREA' || document.activeElement?.tagName === 'SELECT') return; e.preventDefault(); deleteNodes(new Set(selectedNodeIds)); }
+      });
+
+      function closeAllMenus() {
+        fixedAddMenu.classList.remove('show');
+        groupListMenu.classList.remove('show');
+        hideConnMenu();
+        contextMenu.classList.remove('show');
+      }
+
+      document.addEventListener('click', (e) => {
+        if (!e.target.closest('.conn-menu') && !e.target.closest('.conn-path') && !e.target.closest('.add-menu') && !e.target.closest('.icon-btn') && !e.target.closest('.group-menu') && !e.target.closest('.connector') && !e.target.closest('.context-menu')) {
+          closeAllMenus();
+        }
+      });
+
+      loadGroupsFromStorage();
+      updateGroupButtonState();
+
+      // 初始节点（不记录撤销）
+      const initLoadId = createLoadImageNode(60, 80);
+      const initGenId = createGenerateNode(420, 80);
+      const initPreviewId = createPreviewNode(780, 80);
+      addConnection(initLoadId, initGenId);
+      addConnection(initGenId, initPreviewId);
+      drawConnections();
+      updateTransform();
+    })();
+  </script>
+</body>
+</html>
